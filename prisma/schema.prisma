@@ -1,0 +1,95 @@
+// SplitEase database schema
+// Every relationship here maps directly to a real-world concept:
+// a Group has Members, an Expense belongs to a Group and is paid by one User,
+// and an ExpenseSplit says how much of that Expense each User owes.
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  password  String // bcrypt hash, never plaintext
+  createdAt DateTime @default(now())
+
+  memberships     GroupMember[]
+  createdGroups   Group[]        @relation("CreatedBy")
+  paidExpenses    Expense[]      @relation("PaidBy")
+  splits          ExpenseSplit[]
+  settlementsSent     Settlement[] @relation("SettlementFrom")
+  settlementsReceived Settlement[] @relation("SettlementTo")
+}
+
+model Group {
+  id        String   @id @default(cuid())
+  name      String
+  createdById String
+  creator   User     @relation("CreatedBy", fields: [createdById], references: [id])
+  createdAt DateTime @default(now())
+
+  members     GroupMember[]
+  expenses    Expense[]
+  settlements Settlement[]
+}
+
+// Join table between User and Group (many-to-many)
+model GroupMember {
+  id      String @id @default(cuid())
+  userId  String
+  groupId String
+  joinedAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, groupId])
+}
+
+model Expense {
+  id          String   @id @default(cuid())
+  groupId     String
+  paidById    String
+  amount      Float
+  description String
+  splitType   String   // "EQUAL" or "EXACT"
+  createdAt   DateTime @default(now())
+
+  group  Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  paidBy User           @relation("PaidBy", fields: [paidById], references: [id])
+  splits ExpenseSplit[]
+}
+
+// How much of a single Expense each User is responsible for.
+// This table is what makes unequal splits possible without messy JSON blobs.
+model ExpenseSplit {
+  id          String @id @default(cuid())
+  expenseId   String
+  userId      String
+  shareAmount Float
+
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@unique([expenseId, userId])
+}
+
+// A recorded payment that settles a debt between two users in a group.
+model Settlement {
+  id         String   @id @default(cuid())
+  groupId    String
+  fromUserId String
+  toUserId   String
+  amount     Float
+  createdAt  DateTime @default(now())
+
+  group    Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  fromUser User  @relation("SettlementFrom", fields: [fromUserId], references: [id])
+  toUser   User  @relation("SettlementTo", fields: [toUserId], references: [id])
+}
